@@ -26,6 +26,7 @@ pub mod instancing;
 pub mod invariants;
 pub mod math;
 pub mod mesh;
+pub mod nurbs;
 pub mod ops;
 pub mod primitives;
 pub mod remesh;

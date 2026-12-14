@@ -341,6 +341,12 @@ impl Val {
             )),
         }
     }
+    fn as_num_list(&self, ctx: &str) -> Result<Vec<f64>, String> {
+        match self {
+            Val::List(items) => items.iter().map(|it| it.as_num(ctx)).collect(),
+            _ => Err(format!("{ctx}: expected list of numbers")),
+        }
+    }
     fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
         match self {
             // Three elements with no tuple among them can only be one point, so a wrong
@@ -641,7 +647,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "extrude2d" => 3,
         "pipe" | "hollow_cyl" => 5,
         "loft" => 3,
-        "sheet" => 3,
+        "sheet" | "nurbs_surface" => 3,
         "thread" | "helix" => 5,
         "sweep" => 2,
         "text3d" | "text" => 3,
@@ -747,6 +753,7 @@ const CALL_NAMES: &[&str] = &[
     "hollow_cyl",
     "loft",
     "sheet",
+    "nurbs_surface",
     "thread",
     "helix",
     "sweep",
@@ -963,6 +970,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "exact", "rot", "rotate", "at", "center", "z0"],
         "sheet" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed", "rot", "rotate", "at", "center", "z0"],
+        "nurbs_surface" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed",
+            "degree_u", "degree_v", "weights", "knots_u", "knots_v", "tol", "rot", "rotate", "at", "center", "z0"],
         "thread" | "helix" => &["r_minor", "r_min", "r_in", "r0", "r", "r_major", "r_maj", "r_out", "r1", "pitch", "p", "turns", "n", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
         "text3d" | "text" => &["text", "size", "h", "height", "depth", "d", "t", "rot", "rotate", "at", "center", "z0"],
@@ -3023,7 +3032,7 @@ impl<'a> Parser<'a> {
                 sculta_core::primitives::make_loft_ext(&sections, segs, thickness, align, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
-            "sheet" => {
+            "sheet" | "nurbs_surface" => {
                 let rows_val = kw
                     .get("rows")
                     .or_else(|| kw.get("grid"))
@@ -3047,8 +3056,36 @@ impl<'a> Parser<'a> {
                     .map(|v| v.as_bool(&ctx))
                     .transpose()?
                     .unwrap_or(false);
-                sculta_core::primitives::make_sheet(&grid, thickness, wrap_u, op_id)
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                if name == "sheet" {
+                    sculta_core::primitives::make_sheet(&grid, thickness, wrap_u, op_id)
+                } else {
+                    use sculta_core::nurbs::{make_nurbs_surface, SurfaceOptions};
+                    let degree = |key: &str| {
+                        kw.get(key)
+                            .map(|v| whole_count_named(v.as_num(&ctx)?, key, &ctx))
+                            .transpose()
+                    };
+                    let knots_u = kw.get("knots_u").map(|v| v.as_num_list(&ctx)).transpose()?;
+                    let knots_v = kw.get("knots_v").map(|v| v.as_num_list(&ctx)).transpose()?;
+                    let weights = match kw.get("weights") {
+                        Some(Val::List(rows)) => Some(
+                            rows.iter().map(|r| r.as_num_list(&ctx)).collect::<Result<Vec<_>, _>>()?
+                        ),
+                        Some(_) => return Err(format!("{ctx}: weights must be a grid of numbers")),
+                        None => None,
+                    };
+                    let options = SurfaceOptions {
+                        degree_u: degree("degree_u")?,
+                        degree_v: degree("degree_v")?,
+                        knots_u: knots_u.as_deref(),
+                        knots_v: knots_v.as_deref(),
+                        weights: weights.as_deref(),
+                        wrap_u,
+                        tolerance: kw.get("tol").map(|v| v.as_num(&ctx)).transpose()?,
+                    };
+                    make_nurbs_surface(&grid, options, thickness, op_id)
+                }
+                .map_err(|e| format!("{ctx}: {e}"))?
             }
             "thread" | "helix" => {
                 let r_min = get_num_any(0, &["r_minor", "r_min", "r_in", "r0", "r"], None)?;

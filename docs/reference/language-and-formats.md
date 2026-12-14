@@ -67,9 +67,27 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | `pipe` | `pipe(ro, ri, h)` | Hollow cylinder (outer radius `ro`, inner radius `ri`); `segs=32`, range 3-128. |
 | `gear` | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear with tooth 0 on `+X`. Use center distance `m*(z1+z2)/2` and rotate the second gear by `180/z2` degrees for even `z2` or zero for odd `z2`. The 32-sided bore rotates with the gear. For a flush fit, rotate `cyl(bore, h)` by the same angle. Offsets of a whole facet (11.25°) also align. Otherwise use a smaller shaft to avoid `PART_INTERSECTION`. |
 | `loft` | `loft([(z, [(x, y), ...]), ...])` | Equal-size profiles connect their original corners directly. With different vertex counts, `segs` (default 24, range 8–128) sets the ring size. Shorter profiles gain points along edges, longer ones are resampled by perimeter and may lose corners. Use `exact=true` to reject mismatched counts. |
+| `nurbs_surface` | `nurbs_surface(grid, thickness=0.02, wrap_u=false, degree_u=, degree_v=, weights=, knots_u=, knots_v=, tol=)` | Rational tensor-product patch, adaptively tessellated and thickened like `sheet`. |
 | `thread` | `thread(r0, r1, pitch, turns)` | Helical screw thread solid (`r0`/`r_minor`, `r1`/`r_major`). |
 | `sweep` | `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` | Parallel-transport 3D rail sweep with optional taper and twist. |
 | `text3d` | `text3d("TEXT", height=0.5, depth=0.1)` | Watertight 3D extruded vector text (`size=` alias supported). |
+
+### NURBS surfaces
+
+A quarter cylinder from two rows of three control points. The middle weight makes each section a circular arc rather than a polynomial approximation:
+
+```text
+panel = nurbs_surface([
+  [(1,0,0), (1,1,0), (0,1,0)],
+  [(1,0,2), (1,1,2), (0,1,2)]
+], degree_u=2, degree_v=1, weights=[[1,sqrt(0.5),1],[1,sqrt(0.5),1]], tol=0.001, thickness=0.04)
+```
+
+- Columns run along U, rows along V (2–128 poles per axis). Degrees default to `min(3, pole_count - 1)` independently; valid range 1–5, less than the pole count. Weights default to one; supply positive values in a grid of the same shape.
+- Open axes use uniform clamped knots by default. A custom vector has `pole_count + degree + 1` nondecreasing entries, each endpoint repeated `degree + 1` times, interior multiplicity at most `degree`. For a continuous sleeve use `wrap_u=true` with at least three columns, no duplicated seam and no `knots_u` (uniform periodic U).
+- `tol` is a sampled chord-error target in model units, default 0.1% of the control box diagonal. Smaller values add detail; neighboring cells share subdivision lines. The sampler stops with an error above 65,536 grid points or 12 refinements. It is not a certified error bound.
+- Positive `thickness` offsets both sides of the sampled surface and seals the rims. Use `thickness=0` for an open mid-surface in non-strict mode. Strict evaluation requires a closed result. The grid in the script is editable; exported meshes and STEP faces are tessellated, not analytic patches.
+- For a periodic enclosure with a varying shoulder, run `sculta eval --strict --render housing.png examples/nurbs-housing.sculta` from the source checkout.
 
 ## Core `Sculta-Pipe` operators and queries
 
@@ -134,7 +152,7 @@ Query via `sculta spec --topic <name>`, `npx sculta-3d spec --topic <name>`, `GE
 | Topic | Aliases | Exposed operators / behavior |
 | --- | --- | --- |
 | `deform` | `deform` | `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"\|"twist"\|"taper", axis=, angle=, factor=, subdivs=)`, `deform("curve", path=, axis=)`, `deform("lattice", corners=[8 Vec3 points in (x,y,z) bit order])` |
-| `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)`, `extrude2d(outer, z0, z1, holes=...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` |
+| `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)`, `nurbs_surface(grid, ...)`, `extrude2d(outer, z0, z1, holes=...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` |
 | `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `decimate(ratio=0.5, faces=)` |
 | `remesh` | `remesh` | `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|obj\|stl", yup=)` |
 | `scene` | `scene` | Multi-object scene graph export & rendering (`--scene` in CLI, `scene: true` in MCP `export` for `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, and `.svg`, `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
